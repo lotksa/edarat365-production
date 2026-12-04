@@ -9,6 +9,7 @@ use App\Models\Contract;
 use App\Models\Role;
 use App\Models\ServiceProvider;
 use App\Models\ServiceProviderAssignment;
+use App\Models\ServiceProviderContract;
 use App\Models\User;
 use App\Services\AssociationContext;
 use App\Services\ProviderCatalogue;
@@ -44,6 +45,71 @@ final class ServiceProviderAdminController extends Controller
         }
 
         return ProviderListing::response($providers->latest('id'), $filters, $this->providerData(...), $stats);
+    }
+
+    public function assignments(Request $request): JsonResponse
+    {
+        $filters = ProviderListing::filters($request, ['provider_id' => 'nullable|integer|min:1']);
+        $query = ServiceProviderAssignment::where('is_active', true)
+            ->whereHas('association', fn (Builder $association) => $association->where('section', AssociationContext::OWNERS))
+            ->when($filters['provider_id'] ?? null, fn (Builder $grants, $providerId) => $grants->where('service_provider_id', $providerId));
+        $stats = [
+            'total' => (clone $query)->count(),
+            'associations' => (clone $query)->distinct()->count('association_id'),
+            'providers' => (clone $query)->distinct()->count('service_provider_id'),
+        ];
+        if ($search = $filters['search'] ?? null) {
+            $query->where(fn (Builder $grants) => $this->searchAssignments($grants, "%{$search}%"));
+        }
+        $query->with(['association:id,name,association_number', 'provider:id,name,is_active'])
+            ->withCount(['contractLinks' => fn (Builder $links) => $links->enabled()])
+            ->latest('id');
+
+        return ProviderListing::response($query, $filters, fn (ServiceProviderAssignment $grant) => [
+            'id' => $grant->id,
+            'association' => $grant->association,
+            'provider' => $grant->provider,
+            'permissions_count' => count($grant->permissions ?? []),
+            'contracts_count' => $grant->contract_links_count,
+        ], $stats);
+    }
+
+    public function contracts(Request $request): JsonResponse
+    {
+        $filters = ProviderListing::filters($request, ['provider_id' => 'nullable|integer|min:1']);
+        $query = ServiceProviderContract::enabled()->whereHas('assignment', function (Builder $grants) use ($filters) {
+            $grants->where('is_active', true)
+                ->whereHas('association', fn (Builder $association) => $association->where('section', AssociationContext::OWNERS))
+                ->when($filters['provider_id'] ?? null, fn (Builder $scope, $providerId) => $scope->where('service_provider_id', $providerId));
+        });
+        $stats = [
+            'total' => (clone $query)->count(),
+            'contracts' => (clone $query)->distinct()->count('contract_id'),
+            'assignments' => (clone $query)->distinct()->count('assignment_id'),
+        ];
+        if ($search = $filters['search'] ?? null) {
+            $pattern = "%{$search}%";
+            $query->where(fn (Builder $links) => $links
+                ->whereHas('contract', fn (Builder $contract) => $contract
+                    ->whereLike('contract_number', $pattern)->orWhereLike('contract_name', $pattern))
+                ->orWhereHas('assignment', fn (Builder $grants) => $this->searchAssignments($grants, $pattern)));
+        }
+        $query->with(['contract:id,contract_number,contract_name,status', 'assignment.association:id,name,association_number', 'assignment.provider:id,name,is_active'])
+            ->latest('id');
+
+        return ProviderListing::response($query, $filters, fn (ServiceProviderContract $link) => [
+            'id' => $link->id,
+            'contract' => $link->contract,
+            'association' => $link->assignment->association,
+            'provider' => $link->assignment->provider,
+        ], $stats);
+    }
+
+    private function searchAssignments(Builder $grants, string $pattern): Builder
+    {
+        return $grants->whereHas('association', fn (Builder $association) => $association
+            ->whereLike('association_number', $pattern)->orWhereLike('name', $pattern))
+            ->orWhereHas('provider', fn (Builder $provider) => $provider->whereLike('name', $pattern));
     }
 
     public function options(Request $request): JsonResponse

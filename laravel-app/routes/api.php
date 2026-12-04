@@ -157,6 +157,8 @@ Route::prefix('v1')->group(function () {
 
         Route::prefix('service-providers')->middleware('permission:service_providers.view')->group(function () {
             Route::get('/', [ServiceProviderAdminController::class, 'index']);
+            Route::get('/assignments', [ServiceProviderAdminController::class, 'assignments'])->middleware('permission:associations.view');
+            Route::get('/contracts', [ServiceProviderAdminController::class, 'contracts'])->middleware(['permission:associations.view', 'permission:contracts.view']);
             Route::get('/{id}', [ServiceProviderAdminController::class, 'show'])->whereNumber('id');
             Route::get('/{id}/assignments/{assignment}/services', [ServiceProviderAdminController::class, 'services'])->whereNumber(['id', 'assignment']);
             Route::middleware('permission:maintenance.view')->group(function () {
