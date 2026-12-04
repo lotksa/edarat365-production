@@ -159,7 +159,11 @@ Route::prefix('v1')->group(function () {
             Route::get('/', [ServiceProviderAdminController::class, 'index']);
             Route::get('/{id}', [ServiceProviderAdminController::class, 'show'])->whereNumber('id');
             Route::get('/{id}/assignments/{assignment}/services', [ServiceProviderAdminController::class, 'services'])->whereNumber(['id', 'assignment']);
-            Route::get('/{id}/requests', [ProviderAdminWorkController::class, 'index'])->whereNumber('id')->middleware('permission:maintenance.view');
+            Route::middleware('permission:maintenance.view')->group(function () {
+                Route::get('/requests', [ProviderAdminWorkController::class, 'index']);
+                Route::get('/{id}/requests', [ProviderAdminWorkController::class, 'index'])->whereNumber('id');
+                Route::get('/{id}/requests/{orderId}', [ProviderAdminWorkController::class, 'show'])->whereNumber(['id', 'orderId']);
+            });
 
             Route::middleware('permission:service_providers.manage')->group(function () {
                 Route::get('/options', [ServiceProviderAdminController::class, 'options']);

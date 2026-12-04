@@ -176,10 +176,7 @@ function deployRelease(string $directory): void
     $manifest = json_decode(file_get_contents(LIVE_REPO.'/release-manifest.json'), true, 512, JSON_THROW_ON_ERROR);
     requireRelease($backup['repo_commit'] === $manifest['previous_commit'], 'Backup does not match release parent');
     requireRelease(trim(runRelease(['git', '-C', LIVE_REPO, 'status', '--porcelain'])) === '', 'Server checkout must be clean');
-    $allowedMigrations = [
-        '2026_12_04_000001_create_service_provider_portal.php',
-        '2026_12_04_000002_add_provider_identity_and_request_files.php',
-    ];
+    $allowedMigrations = [];
     requireRelease($manifest['migrations'] === $allowedMigrations, 'Unexpected migration list');
     foreach ($manifest['files'] as $relative => $digest) {
         requireRelease((bool) preg_match('#^(laravel-app/((app|routes|tools|database/migrations)/[a-zA-Z0-9_./-]+|config/services\.php)|public_html/(assets/[a-zA-Z0-9_.-]+|index\.html|invoice-summary\.html))$#D', $relative) && ! str_contains($relative, '..'), 'Unreviewed release path');
