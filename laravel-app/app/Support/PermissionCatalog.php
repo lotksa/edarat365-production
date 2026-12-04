@@ -29,6 +29,10 @@ class PermissionCatalog
                 'roles.delete' => ['حذف دور', 'Delete role'],
                 'roles.assign_permissions' => ['تعيين الصلاحيات', 'Assign permissions'],
             ]),
+            self::group('service_providers', 'مقدمو الخدمات', 'Service Providers', [
+                'service_providers.view' => ['عرض مقدمي الخدمات', 'View service providers'],
+                'service_providers.manage' => ['إدارة حسابات ونطاقات مقدمي الخدمات', 'Manage provider accounts and grants'],
+            ]),
             self::group('owners', 'الملاك', 'Owners', [
                 'owners.view' => ['عرض الملاك', 'View owners'],
                 'owners.create' => ['إنشاء مالك', 'Create owner'],
@@ -184,6 +188,16 @@ class PermissionCatalog
                 'permissions' => [],
             ],
             [
+                'key' => 'service_provider',
+                'name_ar' => 'مقدم خدمة',
+                'name_en' => 'Service provider',
+                'description_ar' => 'وصول إلى بوابة مقدم الخدمة حسب تكليف الجمعية',
+                'description_en' => 'Provider portal access according to association grants',
+                'color' => '#07777b',
+                'is_system' => true,
+                'permissions' => [],
+            ],
+            [
                 'key' => 'admin',
                 'name_ar' => 'مشرف عام',
                 'name_en' => 'Admin',
@@ -191,7 +205,7 @@ class PermissionCatalog
                 'description_en' => 'Full access to daily operations except role management',
                 'color' => '#0A2F6B',
                 'is_system' => true,
-                'permissions' => array_filter($all, fn ($p) => !str_starts_with($p, 'roles.')),
+                'permissions' => array_filter($all, fn ($p) => !str_starts_with($p, 'roles.') && !str_starts_with($p, 'service_providers.')),
             ],
             [
                 'key' => 'manager',

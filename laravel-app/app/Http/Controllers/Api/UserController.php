@@ -18,7 +18,7 @@ class UserController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $query = User::query()->with('userRole');
+        $query = User::whereDoesntHave('serviceProvider')->with('userRole');
 
         if ($search = $request->query('search')) {
             $query->where(function ($q) use ($search) {
@@ -52,9 +52,10 @@ class UserController extends Controller
 
     public function stats(): JsonResponse
     {
-        $total = User::count();
-        $active = User::where('is_active', true)->count();
-        $byRole = User::query()
+        $staff = User::whereDoesntHave('serviceProvider');
+        $total = (clone $staff)->count();
+        $active = (clone $staff)->where('is_active', true)->count();
+        $byRole = $staff
             ->selectRaw('role_id, COUNT(*) as total')
             ->groupBy('role_id')
             ->with('userRole:id,key,name_ar,name_en,color')
@@ -70,7 +71,7 @@ class UserController extends Controller
 
     public function show(int $id): JsonResponse
     {
-        $user = User::with(['userRole.permissions'])->findOrFail($id);
+        $user = User::whereDoesntHave('serviceProvider')->with(['userRole.permissions'])->findOrFail($id);
 
         // Recent timeline (capped) — full paginated history is exposed via
         // the dedicated /users/{id}/activity-log endpoint.
@@ -101,7 +102,7 @@ class UserController extends Controller
      */
     public function activityLog(Request $request, int $id): JsonResponse
     {
-        $user = User::findOrFail($id);
+        $user = User::whereDoesntHave('serviceProvider')->findOrFail($id);
 
         $perPage = min((int) $request->query('per_page', 25), 100);
         $action = $request->query('action');
@@ -138,7 +139,7 @@ class UserController extends Controller
      */
     public function uploadAvatar(Request $request, int $id): JsonResponse
     {
-        $user = User::findOrFail($id);
+        $user = User::whereDoesntHave('serviceProvider')->findOrFail($id);
 
         $request->validate([
             'avatar' => ['required', 'image', 'mimes:jpg,jpeg,png,webp,gif', 'max:4096'],
@@ -174,7 +175,7 @@ class UserController extends Controller
      */
     public function removeAvatar(int $id): JsonResponse
     {
-        $user = User::findOrFail($id);
+        $user = User::whereDoesntHave('serviceProvider')->findOrFail($id);
 
         if (!empty($user->avatar_path) && Storage::disk('public')->exists($user->avatar_path)) {
             Storage::disk('public')->delete($user->avatar_path);
@@ -209,6 +210,7 @@ class UserController extends Controller
         ]);
 
         $role = Role::findOrFail($data['role_id']);
+        abort_if($role->key === 'service_provider', 422, 'أضف الحساب من إدارة مقدمي الخدمات.');
 
         $user = User::create([
             'name'                 => $data['name'],
@@ -242,7 +244,7 @@ class UserController extends Controller
 
     public function update(Request $request, int $id): JsonResponse
     {
-        $user = User::findOrFail($id);
+        $user = User::whereDoesntHave('serviceProvider')->findOrFail($id);
         $oldValues = $user->only(['name','email','phone','role','role_id','is_active']);
         $oldRoleId = $user->role_id;
 
@@ -258,6 +260,7 @@ class UserController extends Controller
 
         if (isset($data['role_id'])) {
             $role = Role::findOrFail($data['role_id']);
+            abort_if($role->key === 'service_provider', 422, 'أضف الحساب من إدارة مقدمي الخدمات.');
             $data['role'] = $role->key;
         }
 
@@ -299,7 +302,7 @@ class UserController extends Controller
 
     public function destroy(int $id): JsonResponse
     {
-        $user = User::findOrFail($id);
+        $user = User::whereDoesntHave('serviceProvider')->findOrFail($id);
 
         if (auth()->id() === $user->id) {
             return response()->json(['message' => 'لا يمكن حذف حسابك الحالي'], 422);
@@ -320,7 +323,7 @@ class UserController extends Controller
 
     public function toggleStatus(int $id): JsonResponse
     {
-        $user = User::findOrFail($id);
+        $user = User::whereDoesntHave('serviceProvider')->findOrFail($id);
 
         if (auth()->id() === $user->id) {
             return response()->json(['message' => 'لا يمكن تعديل حالة حسابك الحالي'], 422);
@@ -375,7 +378,7 @@ class UserController extends Controller
             // so two concurrent requests cannot disable the last active admin.
             $admins = User::whereHas('userRole', fn ($q) => $q->where('key', 'super_admin'))
                 ->orderBy('id')->lockForUpdate()->get();
-            $users = User::with('userRole')->whereIn('id', $data['ids'])->orderBy('id')->lockForUpdate()->get();
+            $users = User::whereDoesntHave('serviceProvider')->with('userRole')->whereIn('id', $data['ids'])->orderBy('id')->lockForUpdate()->get();
             abort_unless($users->count() === count($data['ids']), 422, 'بعض المستخدمين غير متاحين؛ حدّث القائمة');
             if (! $active) {
                 abort_if($users->contains(fn ($user) => (int) $user->id === (int) auth()->id()), 422, 'لا يمكن إيقاف حسابك الحالي ضمن التحديد');
@@ -407,7 +410,7 @@ class UserController extends Controller
 
         $deleted = 0;
         $blocked = [];
-        foreach (User::with('userRole')->whereIn('id', $data['ids'])->get() as $user) {
+        foreach (User::whereDoesntHave('serviceProvider')->with('userRole')->whereIn('id', $data['ids'])->get() as $user) {
             if (auth()->id() === $user->id) {
                 $blocked[] = $user->name . ' (حسابك الحالي)';
                 continue;

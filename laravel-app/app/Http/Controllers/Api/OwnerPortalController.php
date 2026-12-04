@@ -4,15 +4,23 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Contract;
+use App\Models\Association;
 use App\Models\Invoice;
 use App\Models\Notification;
 use App\Models\Owner;
 use App\Models\Property;
+use App\Models\ProviderService;
+use App\Models\ProviderWorkOrder;
 use App\Models\Unit;
 use App\Services\AssociationContext;
+use App\Services\ProviderIntake;
+use App\Services\ProviderWork;
+use App\Support\ProviderData;
+use App\Support\ProviderListing;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 final class OwnerPortalController extends Controller
 {
@@ -61,6 +69,96 @@ final class OwnerPortalController extends Controller
                 ->where(fn ($q) => $q->whereNull('user_id')->orWhere('user_id', $request->user()->id)))
                 ->orWhere(fn ($q) => $q->where('user_id', $request->user()->id)->whereNull('owner_id'));
         });
+    }
+
+    public function serviceOptions(Request $request, ProviderIntake $intake): JsonResponse
+    {
+        $owner = $this->owner($request);
+        $data = $request->validate([
+            'association_id' => 'nullable|integer|min:1',
+            'search' => 'nullable|string|max:160',
+            'resource' => 'required_with:association_id|in:units,services',
+        ]);
+        $associations = $this->serviceAssociations($owner);
+        if (! isset($data['association_id'])) {
+            return response()->json(['data' => $associations->orderBy('name')->get(['id', 'name', 'association_number'])]);
+        }
+
+        $association = $associations->findOrFail($data['association_id']);
+        if ($data['resource'] === 'services') {
+            $services = $intake->services($association->id, search: $data['search'] ?? null)->with('assignment.provider:id,name')
+                ->orderBy('name')->limit(50)->get()->map(fn (ProviderService $service) =>
+                    $service->only('id', 'name', 'billing', 'price', 'billing_unit', 'scope') + ['provider' => $service->assignment->provider->name]);
+
+            return response()->json(['data' => $services]);
+        }
+
+        $units = $this->unitQuery($owner)->whereHas('property', fn (Builder $property) => $property->where('association_id', $association->id))
+            ->orderBy('unit_number')->get(['id', 'unit_number', 'property_id']);
+
+        return response()->json(['data' => $units]);
+    }
+
+    public function serviceRequests(Request $request): JsonResponse
+    {
+        $owner = $this->owner($request);
+        $filters = ProviderListing::filters($request, [
+            'status' => ['nullable', Rule::in(ProviderWorkOrder::STAGES)],
+        ]);
+        $query = $this->ownerOrders($owner);
+        $stats = [
+            'total' => (clone $query)->count(),
+            'new' => (clone $query)->inStage('new')->count(),
+            'progress' => (clone $query)->inStage('progress')->count(),
+            'completed' => (clone $query)->inStage('completed')->count(),
+        ];
+        if ($search = $filters['search'] ?? null) {
+            $query->where(fn (Builder $q) => $q->whereLike('reference', "%{$search}%")
+                ->orWhereHas('maintenance', fn (Builder $item) => $item->whereLike('title', "%{$search}%")));
+        }
+        $query->when($filters['status'] ?? null, fn (Builder $q, $status) => $q->inStage($status));
+
+        return ProviderListing::response($query->latest('id'), $filters, fn (ProviderWorkOrder $order) => ProviderData::order($order, true), $stats);
+    }
+
+    public function storeServiceRequest(Request $request, ProviderWork $work, ProviderIntake $intake): JsonResponse
+    {
+        $owner = $this->owner($request);
+        $data = $request->validate([
+            'association_id' => 'required|integer|min:1',
+            'service_id' => 'required|integer|min:1',
+        ]);
+        $association = $this->serviceAssociations($owner)->findOrFail($data['association_id']);
+        $service = $intake->services($association->id)->with('assignment')->findOrFail($data['service_id']);
+        $order = $work->register($service->assignment->service_provider_id, $association->id, $service->id,
+            $intake->requestData($request, $association->id, $owner), source: 'owner');
+
+        return response()->json(['data' => $order->only('id', 'reference')], 201);
+    }
+
+    public function serviceRequestDetail(Request $request, int $id): JsonResponse
+    {
+        $order = $this->ownerOrders($this->owner($request))->findOrFail($id);
+
+        return response()->json(['data' => ProviderData::order($order, true) + [
+            'scheduled_at' => $order->scheduledVisits()->orderBy('scheduled_at')->value('scheduled_at'),
+            'updates' => $order->events()->where('event', 'shared_note')->latest('id')->limit(100)->get(['id', 'note', 'created_at']),
+        ]]);
+    }
+
+    private function ownerOrders(Owner $owner): Builder
+    {
+        return ProviderWorkOrder::whereHas('maintenance', fn (Builder $item) => $item->where('owner_id', $owner->id))
+            ->whereHas('assignment.association')->with(ProviderData::ORDER_RELATIONS)->withExists('scheduledVisits');
+    }
+
+    private function serviceAssociations(Owner $owner): Builder
+    {
+        $units = Property::whereHas('units.owners', fn (Builder $q) => $q->where('owners.id', $owner->id))->select('properties.association_id');
+        return Association::where('section', AssociationContext::OWNERS)->where(fn (Builder $association) => $association
+            ->where('id', $owner->association_id)
+            ->orWhereIn('id', $owner->properties()->select('properties.association_id')->getQuery())
+            ->orWhereIn('id', $units));
     }
 
     public function overview(Request $request): JsonResponse

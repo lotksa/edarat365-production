@@ -106,13 +106,22 @@ class User extends Authenticatable
         return $this->portal() === 'owner';
     }
 
+    public function serviceProvider(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(ServiceProvider::class);
+    }
+
     public function portal(): ?string
     {
+        if ($this->role === 'service_provider') {
+            return 'provider';
+        }
         $role = $this->relationLoaded('userRole') ? $this->userRole : $this->userRole()->first();
 
         return match ($role?->key ?? $this->role) {
             'owner' => 'owner',
             'endowment_holder' => 'endowment',
+            'service_provider' => 'provider',
             default => null,
         };
     }

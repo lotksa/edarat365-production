@@ -9,13 +9,14 @@ use App\Models\Property;
 use App\Models\Unit;
 use App\Services\Notifier;
 use Illuminate\Http\{Request, JsonResponse};
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class MaintenanceController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $q = MaintenanceRequest::with(['association', 'property', 'unit', 'owner']);
+        $q = MaintenanceRequest::with(['association', 'property', 'unit', 'owner', 'providerWorkOrder:id,maintenance_request_id,reference']);
 
         if ($request->filled('association_id')) {
             $associationId = $request->association_id;
@@ -49,6 +50,7 @@ class MaintenanceController extends Controller
                 $q2->where('title', 'LIKE', "%{$s}%")
                    ->orWhere('description', 'LIKE', "%{$s}%")
                    ->orWhere('assigned_to', 'LIKE', "%{$s}%")
+                   ->orWhereHas('providerWorkOrder', fn ($order) => $order->whereLike('reference', "%{$s}%"))
                    ->orWhereHas('owner', fn($o) => $o->where('full_name', 'LIKE', "%{$s}%"));
             });
         }
@@ -69,7 +71,7 @@ class MaintenanceController extends Controller
 
     public function show(int $id): JsonResponse
     {
-        $item = MaintenanceRequest::with(['association', 'property', 'unit', 'owner'])->findOrFail($id);
+        $item = MaintenanceRequest::with(['association', 'property', 'unit', 'owner', 'providerWorkOrder:id,maintenance_request_id,reference'])->findOrFail($id);
         return response()->json(['data' => $item]);
     }
 
@@ -118,8 +120,6 @@ class MaintenanceController extends Controller
 
     public function update(Request $request, int $id): JsonResponse
     {
-        $item = MaintenanceRequest::findOrFail($id);
-
         $data = $request->validate([
             'title' => 'sometimes|string|max:255',
             'association_id' => 'nullable|exists:associations,id',
@@ -144,15 +144,18 @@ class MaintenanceController extends Controller
             'images.*' => 'string|max:1024',
         ]);
 
-        $oldStatus = $item->status;
-        $data = $this->normalizeAssociationScope($data, $item);
-        $item->update($data);
+        [$item, $oldStatus] = DB::transaction(function () use ($id, $data) {
+            $item = MaintenanceRequest::lockForUpdate()->findOrFail($id);
+            $this->assertUnassigned($item);
+            $oldStatus = $item->status;
+            $item->update($this->normalizeAssociationScope($data, $item));
+            if ($oldStatus !== 'completed' && $item->status === 'completed' && ! $item->completed_date) {
+                $item->update(['completed_date' => now()->toDateString()]);
+            }
+            return [$item, $oldStatus];
+        });
 
-        if ($oldStatus !== 'completed' && ($data['status'] ?? null) === 'completed' && !$item->completed_date) {
-            $item->update(['completed_date' => now()->toDateString()]);
-        }
-
-        $newStatus = $data['status'] ?? $oldStatus;
+        $newStatus = $item->status;
         if ($newStatus !== $oldStatus) {
             $eventKey = $newStatus === 'completed' ? 'maintenance.completed' : 'maintenance.status_changed';
             Notifier::dispatch($eventKey, [
@@ -172,7 +175,11 @@ class MaintenanceController extends Controller
 
     public function destroy(int $id): JsonResponse
     {
-        MaintenanceRequest::findOrFail($id)->delete();
+        DB::transaction(function () use ($id) {
+            $item = MaintenanceRequest::lockForUpdate()->findOrFail($id);
+            $this->assertUnassigned($item);
+            $item->delete();
+        });
         return response()->json(['message' => 'deleted']);
     }
 
@@ -205,18 +212,20 @@ class MaintenanceController extends Controller
 
     public function updateStatus(Request $request, int $id): JsonResponse
     {
-        $item = MaintenanceRequest::findOrFail($id);
-
         $request->validate([
             'status' => 'required|string|in:open,in_progress,on_hold,completed,closed,cancelled',
         ]);
 
-        $oldStatus = $item->status;
-        $item->update(['status' => $request->status]);
-
-        if ($request->status === 'completed' && !$item->completed_date) {
-            $item->update(['completed_date' => now()->toDateString()]);
-        }
+        [$item, $oldStatus] = DB::transaction(function () use ($request, $id) {
+            $item = MaintenanceRequest::lockForUpdate()->findOrFail($id);
+            $this->assertUnassigned($item);
+            $oldStatus = $item->status;
+            $item->update(['status' => $request->status]);
+            if ($request->status === 'completed' && ! $item->completed_date) {
+                $item->update(['completed_date' => now()->toDateString()]);
+            }
+            return [$item, $oldStatus];
+        });
 
         if ($oldStatus !== $request->status) {
             $eventKey = $request->status === 'completed' ? 'maintenance.completed' : 'maintenance.status_changed';
@@ -232,6 +241,11 @@ class MaintenanceController extends Controller
         }
 
         return response()->json(['data' => $item, 'message' => 'status_updated']);
+    }
+
+    private function assertUnassigned(MaintenanceRequest $item): void
+    {
+        abort_if($item->providerWorkOrder()->exists(), 409, 'يُتابع هذا الطلب من لوحة مقدم الخدمة.');
     }
 
     private function normalizeAssociationScope(array $data, ?MaintenanceRequest $item = null): array

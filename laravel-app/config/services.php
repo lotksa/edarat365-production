@@ -22,6 +22,10 @@ return [
         'key' => env('RESEND_API_KEY'),
     ],
 
+    'provider_portal' => [
+        'origin' => env('PROVIDER_PORTAL_ORIGIN', 'https://provider.edarat365.lotksa.com'),
+    ],
+
     'ses' => [
         'key' => env('AWS_ACCESS_KEY_ID'),
         'secret' => env('AWS_SECRET_ACCESS_KEY'),

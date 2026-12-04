@@ -19,6 +19,7 @@ class OtpService
     public const PURPOSE_LOGIN = 'login';
     public const PURPOSE_OWNER_LOGIN = 'owner_login';
     public const PURPOSE_ENDOWMENT_LOGIN = 'endowment_login';
+    public const PURPOSE_PROVIDER_LOGIN = 'provider_login';
     public const PURPOSE_PASSWORD_RESET = 'password_reset';
 
     /** Max OTP verification attempts before invalidating the code. */

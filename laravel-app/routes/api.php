@@ -41,6 +41,11 @@ use App\Http\Controllers\Api\MaintenanceController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\RoleController;
 use App\Http\Controllers\Api\PermissionController;
+use App\Http\Controllers\Api\ProviderAdminWorkController;
+use App\Http\Controllers\Api\ProviderPortalController;
+use App\Http\Controllers\Api\ProviderSettingsController;
+use App\Http\Controllers\Api\ProviderWorkController;
+use App\Http\Controllers\Api\ServiceProviderAdminController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
@@ -73,13 +78,20 @@ Route::prefix('v1')->group(function () {
     Route::post('/auth/check-identity', [AuthController::class, 'checkIdentity'])
         ->middleware('auth.throttle:5,1,identity_check');
 
-    foreach (['owner', 'endowment'] as $portal) {
+    foreach (['owner', 'endowment', 'provider'] as $portal) {
         foreach (['login' => ['login', 5, 'login'],
             'request-otp' => ['requestOtp', 3, 'otp_request'],
             'verify-otp' => ['verifyOtp', 5, 'otp_verify'],
             'check-identity' => ['checkIdentity', 5, 'identity_check']] as $path => [$action, $limit, $bucket]) {
+            if ($portal === 'provider' && $path === 'login') {
+                continue;
+            }
             Route::post("/{$portal}/auth/{$path}", [AuthController::class, $action])
                 ->defaults('auth_portal', $portal)->middleware("auth.throttle:{$limit},1,{$portal}_{$bucket}");
+        }
+
+        if ($portal === 'provider') {
+            continue;
         }
 
         // Use the account's linked record for the portal scope on every request.
@@ -97,8 +109,39 @@ Route::prefix('v1')->group(function () {
             Route::get('/notifications', [$controller, 'notifications'])->defaults('customer_portal', $portal);
             Route::post('/notifications/read-all', [$controller, 'readAll'])->defaults('customer_portal', $portal);
             Route::post('/notifications/{id}/read', [$controller, 'read'])->whereNumber('id')->defaults('customer_portal', $portal);
+            if ($portal === 'owner') {
+                Route::get('/service-requests/options', [$controller, 'serviceOptions'])->defaults('customer_portal', $portal);
+                Route::get('/service-requests', [$controller, 'serviceRequests'])->defaults('customer_portal', $portal);
+                Route::get('/service-requests/{id}', [$controller, 'serviceRequestDetail'])->whereNumber('id')->defaults('customer_portal', $portal);
+                Route::post('/service-requests', [$controller, 'storeServiceRequest'])->defaults('customer_portal', $portal);
+            }
         });
     }
+
+    Route::get('/provider/branding/{key}/{variant}', [ProviderSettingsController::class, 'publicLogo'])
+        ->where('key', '[A-Za-z0-9]{40}')->middleware('throttle:60,1');
+
+    Route::prefix('provider')->middleware(['auth:sanctum', 'idle.timeout', 'owner.boundary'])->group(function () {
+        foreach (['context', 'requests', 'visits', 'associations', 'contracts', 'services', 'notifications'] as $resource) {
+            Route::get('/'.$resource, [ProviderPortalController::class, $resource])->defaults('customer_portal', 'provider');
+        }
+        Route::get('/requests/{id}', [ProviderPortalController::class, 'requestDetail'])->whereNumber('id')->defaults('customer_portal', 'provider');
+        Route::post('/notifications/read', [ProviderPortalController::class, 'markRead'])->defaults('customer_portal', 'provider');
+        Route::get('/intake-options', [ProviderWorkController::class, 'options'])->defaults('customer_portal', 'provider');
+        Route::post('/requests', [ProviderWorkController::class, 'register'])->defaults('customer_portal', 'provider');
+        Route::patch('/requests/{id}/transition', [ProviderWorkController::class, 'transition'])->whereNumber('id')->defaults('customer_portal', 'provider');
+        Route::post('/requests/{id}/visits', [ProviderWorkController::class, 'schedule'])->whereNumber('id')->defaults('customer_portal', 'provider');
+        Route::put('/requests/{id}/visits/{visit}', [ProviderWorkController::class, 'schedule'])->whereNumber(['id', 'visit'])->defaults('customer_portal', 'provider');
+        Route::patch('/requests/{id}/visits/{visit}/status', [ProviderWorkController::class, 'finishVisit'])->whereNumber(['id', 'visit'])->defaults('customer_portal', 'provider');
+        Route::post('/requests/{id}/quote', [ProviderWorkController::class, 'submitQuote'])->whereNumber('id')->defaults('customer_portal', 'provider');
+        Route::post('/requests/{id}/attachments', [ProviderWorkController::class, 'attach'])->whereNumber('id')->defaults('customer_portal', 'provider');
+        Route::get('/requests/{id}/attachments/{file}', [ProviderWorkController::class, 'attachment'])->whereNumber(['id', 'file'])->defaults('customer_portal', 'provider');
+        Route::post('/services', [ProviderWorkController::class, 'saveService'])->defaults('customer_portal', 'provider');
+        Route::put('/services/{id}', [ProviderWorkController::class, 'saveService'])->whereNumber('id')->defaults('customer_portal', 'provider');
+        Route::put('/settings', [ProviderSettingsController::class, 'save'])->defaults('customer_portal', 'provider');
+        Route::get('/settings/logo/{variant}', [ProviderSettingsController::class, 'logo'])->defaults('customer_portal', 'provider');
+        Route::match(['post', 'delete'], '/settings/logo/{variant}', [ProviderSettingsController::class, 'saveLogo'])->defaults('customer_portal', 'provider');
+    });
 
     Route::middleware(['auth:sanctum', 'idle.timeout', 'owner.boundary', 'association.workspace'])->group(function () {
 
@@ -111,6 +154,26 @@ Route::prefix('v1')->group(function () {
         // (the controller reads $request->user(), never an arbitrary id).
         Route::post('/account/avatar', [AccountController::class, 'uploadAvatar']);
         Route::delete('/account/avatar', [AccountController::class, 'removeAvatar']);
+
+        Route::prefix('service-providers')->middleware('permission:service_providers.view')->group(function () {
+            Route::get('/', [ServiceProviderAdminController::class, 'index']);
+            Route::get('/{id}', [ServiceProviderAdminController::class, 'show'])->whereNumber('id');
+            Route::get('/{id}/assignments/{assignment}/services', [ServiceProviderAdminController::class, 'services'])->whereNumber(['id', 'assignment']);
+            Route::get('/{id}/requests', [ProviderAdminWorkController::class, 'index'])->whereNumber('id')->middleware('permission:maintenance.view');
+
+            Route::middleware('permission:service_providers.manage')->group(function () {
+                Route::get('/options', [ServiceProviderAdminController::class, 'options']);
+                Route::post('/', [ServiceProviderAdminController::class, 'store']);
+                Route::put('/{id}', [ServiceProviderAdminController::class, 'update'])->whereNumber('id');
+                Route::post('/{id}/assignments/{assignment}/services', [ServiceProviderAdminController::class, 'saveService'])->whereNumber(['id', 'assignment']);
+                Route::put('/{id}/assignments/{assignment}/services/{service}', [ServiceProviderAdminController::class, 'saveService'])->whereNumber(['id', 'assignment', 'service']);
+                Route::middleware(['permission:maintenance.view', 'permission:maintenance.update'])->group(function () {
+                    Route::get('/{id}/intake-options', [ProviderAdminWorkController::class, 'options'])->whereNumber('id');
+                    Route::post('/{id}/requests', [ProviderAdminWorkController::class, 'assign'])->whereNumber('id');
+                    Route::patch('/{id}/requests/{orderId}/quote', [ProviderAdminWorkController::class, 'review'])->whereNumber(['id', 'orderId']);
+                });
+            });
+        });
 
         // Dashboard
         Route::middleware('permission:associations.view')->prefix('workspace')->group(function () {

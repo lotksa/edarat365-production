@@ -44,4 +44,9 @@ class MaintenanceRequest extends Model
     {
         return $this->belongsTo(Owner::class);
     }
+
+    public function providerWorkOrder(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(ProviderWorkOrder::class);
+    }
 }

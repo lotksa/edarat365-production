@@ -47,9 +47,10 @@ final class UseAssociationWorkspace
     {
         $path = preg_replace('#^api/v1/?#', '', $request->path());
         $root = explode('/', $path)[0];
+        abort_if($root === 'service-providers' && $context->isEndowments(), 404);
 
         // These are deliberately system-wide. Permission middleware still runs.
-        $global = in_array($root, ['auth', 'account', 'settings', 'cities', 'users', 'roles', 'permissions', 'workspace'], true)
+        $global = in_array($root, ['auth', 'account', 'settings', 'cities', 'users', 'roles', 'permissions', 'workspace', 'service-providers'], true)
             || $path === 'reports/users'
             || (in_array($root, ['notifications', 'search'], true) && ! $request->header('X-Association-Id'));
         $gateway = ($root === 'associations' && ! preg_match('#^associations/\d+#', $path))

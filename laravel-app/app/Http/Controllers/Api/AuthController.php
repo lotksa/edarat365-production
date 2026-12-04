@@ -121,14 +121,7 @@ class AuthController extends Controller
         // disabled email login and the supplied identifier is an email, we
         // tell the SPA so it can surface a clear "method disabled" error
         // instead of falsely claiming the account is unregistered.
-        try {
-            $cfg = \App\Models\Setting::getByKey('auth_settings', []);
-        } catch (\Throwable $e) {
-            $cfg = [];
-        }
-        $allowEmail = (bool) ($cfg['allow_email_login'] ?? true);
-        $allowPhone = (bool) ($cfg['allow_phone_login'] ?? true);
-        if (!$allowEmail && !$allowPhone) { $allowEmail = true; }
+        [$allowEmail, $allowPhone] = $this->loginChannels($request);
 
         if ($channel === OtpService::CHANNEL_EMAIL && !$allowEmail) {
             SecurityAuditLog::record('auth.identity.check', 'failed', [
@@ -172,23 +165,39 @@ class AuthController extends Controller
 
     private function findUserByIdentifier(string $identifier, Request $request): ?User
     {
+        $portal = $request->route('auth_portal');
+        if ($portal === 'provider') {
+            return User::where('email', $identifier)->where('role', 'service_provider')->where('is_active', true)
+                ->whereHas('serviceProvider', fn ($provider) => $provider->where('is_active', true))->first();
+        }
+
         $user = User::query()
             ->where('email', $identifier)
             ->orWhere('phone', $identifier)
             ->first();
 
-        $portal = $request->route('auth_portal');
         if ($portal) {
             if (! $user || $user->portal() !== $portal || $user->is_active === false) return null;
             $profiles = Owner::where('user_id', $user->id)->limit(2)->get(['status', 'association_id']);
             if ($profiles->count() !== 1 || $profiles[0]->status !== 'active') return null;
             $endowment = $profiles[0]->association?->section === AssociationContext::ENDOWMENTS;
             if ($endowment !== ($portal === 'endowment')) return null;
-        } elseif ($user?->portal() === 'endowment') {
+        } elseif (in_array($user?->portal(), ['endowment', 'provider'], true)) {
             return null;
         }
 
         return $user;
+    }
+
+    private function loginChannels(Request $request): array
+    {
+        if ($request->route('auth_portal') === 'provider') {
+            return [true, false];
+        }
+
+        $config = $this->loginConfig()->getData(true);
+
+        return [$config['allow_email_login'], $config['allow_phone_login']];
     }
 
     private function loginPurpose(Request $request): string
@@ -196,6 +205,7 @@ class AuthController extends Controller
         return match ($request->route('auth_portal')) {
             'owner' => OtpService::PURPOSE_OWNER_LOGIN,
             'endowment' => OtpService::PURPOSE_ENDOWMENT_LOGIN,
+            'provider' => OtpService::PURPOSE_PROVIDER_LOGIN,
             default => OtpService::PURPOSE_LOGIN,
         };
     }
@@ -280,7 +290,7 @@ class AuthController extends Controller
         if ($portal === 'endowment') {
             $entry->section = AssociationContext::ENDOWMENTS;
             $entry->association_id = Owner::withoutGlobalScope(AssociationScope::class)->where('user_id', $user->id)->value('association_id');
-        } elseif ($portal === 'owner') {
+        } elseif (in_array($portal, ['owner', 'provider'], true)) {
             $entry->section = AssociationContext::OWNERS;
         }
 
@@ -306,14 +316,7 @@ class AuthController extends Controller
         // user up — if the channel is disabled there is no point in revealing
         // anything else. Tied to auth_settings.allow_email_login /
         // allow_phone_login (managed at Settings → Login Page Settings).
-        try {
-            $cfg = \App\Models\Setting::getByKey('auth_settings', []);
-        } catch (\Throwable $e) {
-            $cfg = [];
-        }
-        $allowEmail = (bool) ($cfg['allow_email_login'] ?? true);
-        $allowPhone = (bool) ($cfg['allow_phone_login'] ?? true);
-        if (!$allowEmail && !$allowPhone) { $allowEmail = true; }
+        [$allowEmail, $allowPhone] = $this->loginChannels($request);
         if (($channel === OtpService::CHANNEL_EMAIL && !$allowEmail)
             || ($channel === OtpService::CHANNEL_PHONE && !$allowPhone)) {
             SecurityAuditLog::record('auth.otp.requested', 'failed', [

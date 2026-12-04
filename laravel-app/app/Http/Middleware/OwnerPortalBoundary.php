@@ -16,6 +16,9 @@ final class OwnerPortalBoundary
         $portal = $request->route('customer_portal');
         $accountPortal = $user->portal();
         abort_if($portal && $portal !== $accountPortal, 403, 'الحساب غير مرتبط بهذه البوابة.');
+        if ($accountPortal === 'provider' && ! $request->is('api/v1/auth/logout')) {
+            abort_unless($user->serviceProvider()->where('is_active', true)->exists(), 403, 'حساب مقدم الخدمة موقوف.');
+        }
         // Even an accidentally granted staff permission cannot open administrative
         // APIs, exports or print routes from an owner account.
         abort_if($accountPortal && ! $portal && ! $request->is('api/v1/auth/me', 'api/v1/auth/logout'),
