@@ -21,7 +21,7 @@ final class OwnerPortalBoundary
         }
         // Even an accidentally granted staff permission cannot open administrative
         // APIs, exports or print routes from an owner account.
-        abort_if($accountPortal && ! $portal && ! $request->is('api/v1/auth/me', 'api/v1/auth/logout'),
+        abort_if($accountPortal && ! $portal && ! $request->is('api/v1/auth/me', 'api/v1/auth/logout', 'api/v1/auth/activity'),
             403, 'هذا الحساب مخصص لبوابة العميل.');
 
         if (! $portal) {

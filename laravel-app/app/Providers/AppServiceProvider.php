@@ -12,6 +12,9 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->scoped(\App\Services\AssociationContext::class);
+
+        // IdleTimeout owns this timestamp so background requests do not renew sessions.
+        $this->app['config']->set('sanctum.last_used_at', false);
     }
 
     /**

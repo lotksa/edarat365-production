@@ -147,6 +147,7 @@ Route::prefix('v1')->group(function () {
 
         // Account / session (any authenticated user)
         Route::post('/auth/logout', [AuthController::class, 'logout']);
+        Route::post('/auth/activity', [AuthController::class, 'activity'])->name('auth.activity');
         Route::get('/auth/me', [AccountController::class, 'me']);
         Route::put('/account/profile', [AccountController::class, 'updateProfile']);
         // Self-service avatar upload/remove — no users.update permission

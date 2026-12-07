@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\IdleTimeout;
 use App\Models\ActivityLog;
 use App\Models\LoginOtp;
 use App\Models\Owner;
@@ -43,21 +44,22 @@ class AuthController extends Controller
     /**
      * Public endpoint returning the idle timeout window in seconds so the SPA
      * can keep its activity timer in sync with the server-side configuration.
-     * Falls back to 30 minutes if the setting is missing or invalid.
      */
     public function sessionConfig(): JsonResponse
     {
-        try {
-            $cfg = \App\Models\Setting::getByKey('auth_settings', []);
-            $minutes = (int) ($cfg['idle_timeout_minutes'] ?? 30);
-        } catch (\Throwable $e) {
-            $minutes = 30;
-        }
-        $minutes = max(1, min(1440, $minutes));
+        $seconds = IdleTimeout::minutes() * 60;
+
         return response()->json([
-            'idle_timeout_seconds' => $minutes * 60,
-            'idle_warning_seconds' => max(30, min(120, (int) ($minutes * 60 * 0.1))),
-        ]);
+            'idle_timeout_seconds' => $seconds,
+            'idle_warning_seconds' => max(30, min(120, (int) ($seconds * 0.1))),
+        ], 200, ['Cache-Control' => 'no-store']);
+    }
+
+    public function activity(Request $request): \Illuminate\Http\Response
+    {
+        $request->validate(['age_seconds' => ['required', 'integer', 'min:0', 'max:'.IdleTimeout::ACTIVITY_INTERVAL_SECONDS]]);
+
+        return response()->noContent();
     }
 
     /**
