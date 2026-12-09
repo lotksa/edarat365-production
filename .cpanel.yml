@@ -1,10 +1,10 @@
 ---
-# Automatic sign-out after inactivity.
+# Day-first date fields and endowment terminology.
 # Deployment requires verified database and upload backups.
 deployment:
   tasks:
     - export PHP_BIN=/opt/cpanel/ea-php85/root/usr/bin/php
     - /bin/sh -n laravel-app/tools/check-php-runtime.sh || exit 1
     - /bin/sh laravel-app/tools/check-php-runtime.sh || exit 1
-    - $PHP_BIN -d session.upload_progress.enabled=0 laravel-app/tools/release-guard.php deploy /home1/edarat/deploy-backups/edarat365-20261207-session-idle-v1 || exit 1
-    - echo "Session inactivity release complete. Existing database rows and uploads verified."
+    - $PHP_BIN -d session.upload_progress.enabled=0 laravel-app/tools/release-guard.php deploy /home1/edarat/deploy-backups/edarat365-20261209-date-waqf-v1 || exit 1
+    - echo "Date format and endowment terminology release complete. Existing database rows and uploads verified."
