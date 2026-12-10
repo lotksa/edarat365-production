@@ -13,6 +13,7 @@ class Association extends Model
         'city', 'address', 'phone', 'email', 'manager_name',
         'established_date', 'first_approval_date', 'expiry_date',
         'unified_number', 'establishment_number',
+        'bank_name', 'iban',
         'status', 'notes', 'management_model',
         'latitude', 'longitude', 'city_id', 'district_id',
         'manager_id', 'manager_start_date', 'manager_end_date',
@@ -22,7 +23,10 @@ class Association extends Model
         'address_building_no', 'address_additional_no', 'address_postal_code', 'address_unit_no',
     ];
 
+    protected $hidden = ['bank_name', 'iban'];
+
     protected $casts = [
+        'iban'                => 'encrypted',
         'established_date'    => 'date',
         'first_approval_date' => 'date',
         'expiry_date'         => 'date',

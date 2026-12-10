@@ -215,6 +215,26 @@ class AssociationController extends Controller
         return $data;
     }
 
+    private function normalizeIbanInput(Request $request): void
+    {
+        $iban = $request->input('iban');
+        if (app(AssociationContext::class)->isEndowments() && is_string($iban)) {
+            $iban = preg_replace('/\s+/u', '', $iban) ?? $iban;
+            $request->merge(['iban' => $iban === '' ? null : strtoupper($iban)]);
+        }
+    }
+
+    private function detailData(Association $association): array
+    {
+        $data = $association->toArray();
+
+        if (app(AssociationContext::class)->isEndowments()) {
+            $data += $association->only(['bank_name', 'iban']);
+        }
+
+        return $data;
+    }
+
     private function validationRules(Request $request, bool $isUpdate = false, ?Association $association = null): array
     {
         $nationalAddressRequired = $this->nationalAddressRequired($request, $association);
@@ -242,6 +262,10 @@ class AssociationController extends Controller
             'management_model'    => ['nullable', 'string', 'max:255'],
             'phone'               => ['nullable', 'string', 'max:50'],
             'email'               => ['nullable', 'email', 'max:255'],
+            ...(app(AssociationContext::class)->isEndowments() ? [
+                'bank_name' => ['nullable', 'string', 'max:255'],
+                'iban' => ['nullable', 'string', 'regex:/\A[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}\z/'],
+            ] : []),
             'latitude'            => ['nullable', 'numeric'],
             'longitude'           => ['nullable', 'numeric'],
             'city_id'             => [$locationRequired, 'integer', 'exists:cities,id'],
@@ -288,6 +312,10 @@ class AssociationController extends Controller
             'phone.max'              => 'رقم الجوال يجب ألا يتجاوز 50 حرفاً',
             'email.email'            => 'صيغة البريد الإلكتروني غير صحيحة',
             'email.max'              => 'البريد الإلكتروني يجب ألا يتجاوز 255 حرفاً',
+            'bank_name.string'       => 'اسم البنك يجب أن يكون نصاً',
+            'bank_name.max'          => 'اسم البنك يجب ألا يتجاوز 255 حرفاً',
+            'iban.string'            => 'الآيبان يجب أن يكون نصاً',
+            'iban.regex'             => 'صيغة الآيبان غير صحيحة',
             'city_id.required'       => 'المدينة مطلوبة ضمن العنوان الوطني',
             'city_id.exists'         => 'المدينة المحددة غير موجودة',
             'district_id.required'   => 'الحي مطلوب ضمن العنوان الوطني',
@@ -324,6 +352,7 @@ class AssociationController extends Controller
     {
         $this->castBooleans($request);
         $this->normalizeLocationInput($request);
+        $this->normalizeIbanInput($request);
         $data = $request->validate($this->validationRules($request), self::arMessages());
         $data = $this->canonicalizeLocationData($data);
 
@@ -347,7 +376,7 @@ class AssociationController extends Controller
 
         return response()->json([
             'message' => $endowment ? 'تم إنشاء الوقف بنجاح' : 'تم إنشاء الجمعية بنجاح',
-            'data'    => $association->load(['manager', 'city', 'district']),
+            'data'    => $this->detailData($association->load(['manager', 'city', 'district'])),
         ], 201);
     }
 
@@ -358,7 +387,7 @@ class AssociationController extends Controller
             'facilities', 'bookings.facility', 'bookings.owner',
         ])->findOrFail($id);
 
-        $data = $association->toArray();
+        $data = $this->detailData($association);
         $data['association_settings'] = \App\Support\BuildingTerminology::labels(Setting::getByKey('association_settings', []));
 
         $data['meetings'] = \App\Models\Meeting::where('association_id', $id)
@@ -484,7 +513,7 @@ class AssociationController extends Controller
                 ->whereDate('starts_at', today())->where('status', 'approved')->count(),
         ];
 
-        return response()->json(['data' => $data]);
+        return response()->json(['data' => $data], 200, ['Cache-Control' => 'private, no-store']);
     }
 
     public function update(Request $request, int $id): JsonResponse
@@ -492,6 +521,7 @@ class AssociationController extends Controller
         $association = Association::findOrFail($id);
         $this->castBooleans($request);
         $this->normalizeLocationInput($request, $association);
+        $this->normalizeIbanInput($request);
         $data = $request->validate($this->validationRules($request, true, $association), self::arMessages());
         $data = $this->canonicalizeLocationData($data, $association);
 
@@ -503,11 +533,12 @@ class AssociationController extends Controller
         }
 
         $association->update($data);
-        ActivityLog::record('association', $id, 'updated', 'تم تحديث بيانات الجمعية');
+        $endowment = app(AssociationContext::class)->isEndowments();
+        ActivityLog::record('association', $id, 'updated', $endowment ? 'تم تحديث بيانات الوقف' : 'تم تحديث بيانات الجمعية');
 
         return response()->json([
-            'message' => 'تم تحديث بيانات الجمعية بنجاح',
-            'data'    => $association->fresh()->load(['manager', 'city', 'district']),
+            'message' => $endowment ? 'تم تحديث بيانات الوقف بنجاح' : 'تم تحديث بيانات الجمعية بنجاح',
+            'data'    => $this->detailData($association->fresh()->load(['manager', 'city', 'district'])),
         ]);
     }
 

@@ -176,24 +176,28 @@ function deployRelease(string $directory): void
     $manifest = json_decode(file_get_contents(LIVE_REPO.'/release-manifest.json'), true, 512, JSON_THROW_ON_ERROR);
     requireRelease($backup['repo_commit'] === $manifest['previous_commit'], 'Backup does not match release parent');
     requireRelease(trim(runRelease(['git', '-C', LIVE_REPO, 'status', '--porcelain'])) === '', 'Server checkout must be clean');
-    $allowedMigrations = [];
+    $allowedMigrations = ['2026_12_10_000001_add_endowment_bank_details.php'];
     requireRelease($manifest['migrations'] === $allowedMigrations, 'Unexpected migration list');
     foreach ($manifest['files'] as $relative => $digest) {
         requireRelease((bool) preg_match('#^(laravel-app/((app|routes|tools|database/migrations)/[a-zA-Z0-9_./-]+|config/services\.php)|public_html/(assets/[a-zA-Z0-9_.-]+|index\.html|invoice-summary\.html))$#D', $relative) && ! str_contains($relative, '..'), 'Unreviewed release path');
         requireRelease(is_file(LIVE_REPO.'/'.$relative) && hash_file('sha256', LIVE_REPO.'/'.$relative) === $digest, 'Release source checksum mismatch');
     }
     verifySnapshot($backup['snapshot']);
+    $migrationFiles = [];
+    foreach ($allowedMigrations as $migration) {
+        $relative = 'laravel-app/database/migrations/'.$migration;
+        requireRelease(isset($manifest['files'][$relative]), 'Migration missing from release manifest');
+        $migrationFiles[$relative] = $manifest['files'][$relative];
+        installReleaseFile($directory, $relative, $migrationFiles[$relative]);
+        echo runRelease([PHP_EXE, '-d', 'session.upload_progress.enabled=0', LIVE_APP.'/artisan', 'migrate', '--force', '--no-interaction', '--path=database/migrations/'.$migration]);
+    }
     if (isset($manifest['vendor'])) {
         installReleaseVendor($directory, $manifest['vendor']);
     }
     $webEntries = [];
-    foreach ($manifest['files'] as $relative => $digest) {
+    foreach (array_diff_key($manifest['files'], $migrationFiles) as $relative => $digest) {
         if (in_array($relative, ['public_html/index.html', 'public_html/invoice-summary.html'], true)) { $webEntries[$relative] = $digest; continue; }
         installReleaseFile($directory, $relative, $digest);
-    }
-    foreach ($allowedMigrations as $migration) {
-        requireRelease(isset($manifest['files']['laravel-app/database/migrations/'.$migration]), 'Migration missing from release manifest');
-        echo runRelease([PHP_EXE, '-d', 'session.upload_progress.enabled=0', LIVE_APP.'/artisan', 'migrate', '--force', '--no-interaction', '--path=database/migrations/'.$migration]);
     }
     foreach (['config:clear', 'route:clear', 'view:clear'] as $command) {
         echo runRelease([PHP_EXE, '-d', 'session.upload_progress.enabled=0', LIVE_APP.'/artisan', $command]);
